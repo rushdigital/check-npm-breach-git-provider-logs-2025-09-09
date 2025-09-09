@@ -4,6 +4,7 @@
   "description": "Scan Bitbucket repositories for vulnerable npm packages in build logs",
   "type": "module",
   "main": "index.js",
+  "license": "MIT",
   "scripts": {
     "start": "node index.js",
     "scan": "node index.js"
@@ -13,6 +14,6 @@
     "node-fetch": "^3.3.2"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=18.0.0"
   }
 }

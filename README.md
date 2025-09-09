@@ -23,7 +23,22 @@ npm install
 cp env.example .env
 ```
 
-3. Configure your Bitbucket credentials in `.env`:
+3. Configure your Bitbucket credentials in `.env` (choose one auth method):
+
+Preferred: OAuth access token (Bearer)
+```
+BITBUCKET_WORKSPACE=rushdigital
+BITBUCKET_OAUTH_TOKEN=your-oauth-access-token
+```
+
+Alternative: API token with email (Basic)
+```
+BITBUCKET_WORKSPACE=rushdigital
+BITBUCKET_EMAIL=your-email@example.com
+BITBUCKET_API_TOKEN=your-api-token
+```
+
+Legacy alternative: App password with username (Basic)
 ```
 BITBUCKET_WORKSPACE=rushdigital
 BITBUCKET_USERNAME=your-username
@@ -46,9 +61,12 @@ node index.js
 
 ### Environment Variables
 
-- `BITBUCKET_WORKSPACE`: Your Bitbucket workspace name (default: rushdigital)
-- `BITBUCKET_USERNAME`: Your Bitbucket username
-- `BITBUCKET_APP_PASSWORD`: Your Bitbucket app password (API token)
+- `BITBUCKET_WORKSPACE`: Your Bitbucket workspace name
+- `BITBUCKET_OAUTH_TOKEN`: OAuth access token for Bitbucket API (preferred)
+- `BITBUCKET_EMAIL`: Atlassian account email for API token auth (alternative)
+- `BITBUCKET_API_TOKEN`: API token value for Basic auth (alternative)
+- `BITBUCKET_USERNAME`: Bitbucket username for app password auth (legacy)
+- `BITBUCKET_APP_PASSWORD`: Bitbucket app password (legacy)
 - `START_TIME`: Start of time range in ISO 8601 format (optional)
 - `END_TIME`: End of time range in ISO 8601 format (optional)
 
@@ -136,7 +154,17 @@ The script handles:
 - Malformed responses
 - Individual repository failures (continues scanning)
 
+## Caching & Privacy
+
+- Responses are cached under `cache/` using hashed filenames derived from request URLs.
+- Cached log files contain build output. Do not commit the `cache/` directory.
+- The tool does not print your credentials or tokens.
+
 ## Troubleshooting
+
+## License
+
+Released under the MIT License. See `LICENSE` for details.
 
 1. **Authentication errors**: Verify your Bitbucket username and app password
 2. **Permission errors**: Ensure your account has access to the workspace

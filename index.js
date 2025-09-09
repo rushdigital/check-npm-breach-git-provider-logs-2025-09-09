@@ -14,21 +14,22 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Configuration
-const BITBUCKET_WORKSPACE = process.env.BITBUCKET_WORKSPACE || 'rushdigital';
+const BITBUCKET_WORKSPACE = process.env.BITBUCKET_WORKSPACE;
 const BITBUCKET_USERNAME = process.env.BITBUCKET_USERNAME;
 const BITBUCKET_APP_PASSWORD = process.env.BITBUCKET_APP_PASSWORD;
+const BITBUCKET_EMAIL = process.env.BITBUCKET_EMAIL;
+const BITBUCKET_API_TOKEN = process.env.BITBUCKET_API_TOKEN;
+const BITBUCKET_OAUTH_TOKEN = process.env.BITBUCKET_OAUTH_TOKEN;
 const START_TIME = process.env.START_TIME || '2025-09-06T23:00:00Z';
 const END_TIME = process.env.END_TIME || '2025-09-08T23:00:00Z';
 
-console.log("BITBUCKET_USERNAME", BITBUCKET_USERNAME);
-
 // Vulnerable packages to check for
 const VULNERABLE_PACKAGES = [
-  "backslash@0.2.1", "chalk-template@1.1.1", "supports-hyperlinks@4.1.1", 
-  "has-ansi@6.0.1", "simple-swizzle@0.2.3", "color-string@2.1.1", 
-  "error-ex@1.3.3", "color-name@2.0.1", "is-arrayish@0.3.3", 
-  "slice-ansi@7.1.1", "color-convert@3.1.1", "wrap-ansi@9.0.1", 
-  "ansi-regex@6.2.1", "supports-color@10.2.1", "strip-ansi@7.1.1", 
+  "backslash@0.2.1", "chalk-template@1.1.1", "supports-hyperlinks@4.1.1",
+  "has-ansi@6.0.1", "simple-swizzle@0.2.3", "color-string@2.1.1",
+  "error-ex@1.3.3", "color-name@2.0.1", "is-arrayish@0.3.3",
+  "slice-ansi@7.1.1", "color-convert@3.1.1", "wrap-ansi@9.0.1",
+  "ansi-regex@6.2.1", "supports-color@10.2.1", "strip-ansi@7.1.1",
   "chalk@5.6.1", "debug@4.4.2", "ansi-styles@6.2.2"
 ];
 
@@ -38,27 +39,45 @@ const CACHE_DIR = path.join(__dirname, 'cache');
 class BitbucketScanner {
   constructor() {
     this.baseUrl = 'https://api.bitbucket.org/2.0';
-    this.auth = Buffer.from(`${BITBUCKET_USERNAME}:${BITBUCKET_APP_PASSWORD}`).toString('base64');
+    this.authHeader = this.buildAuthHeader();
     this.results = [];
   }
 
+  buildAuthHeader() {
+    if (BITBUCKET_OAUTH_TOKEN) {
+      return `Bearer ${BITBUCKET_OAUTH_TOKEN}`;
+    }
+    if (BITBUCKET_EMAIL && BITBUCKET_API_TOKEN) {
+      const b64 = Buffer.from(`${BITBUCKET_EMAIL}:${BITBUCKET_API_TOKEN}`).toString('base64');
+      return `Basic ${b64}`;
+    }
+    if (BITBUCKET_USERNAME && BITBUCKET_APP_PASSWORD) {
+      const b64 = Buffer.from(`${BITBUCKET_USERNAME}:${BITBUCKET_APP_PASSWORD}`).toString('base64');
+      return `Basic ${b64}`;
+    }
+    return '';
+  }
+
   async init() {
-    // Validate configuration
-    if (!BITBUCKET_USERNAME || !BITBUCKET_APP_PASSWORD) {
-      throw new Error('BITBUCKET_USERNAME and BITBUCKET_APP_PASSWORD must be set in .env file');
+    if (!BITBUCKET_WORKSPACE) {
+      throw new Error('BITBUCKET_WORKSPACE must be set in .env file');
+    }
+    const hasOAuth = Boolean(BITBUCKET_OAUTH_TOKEN);
+    const hasApiToken = Boolean(BITBUCKET_EMAIL && BITBUCKET_API_TOKEN);
+    const hasAppPassword = Boolean(BITBUCKET_USERNAME && BITBUCKET_APP_PASSWORD);
+    if (!hasOAuth && !hasApiToken && !hasAppPassword) {
+      throw new Error('Set BITBUCKET_OAUTH_TOKEN, or BITBUCKET_EMAIL and BITBUCKET_API_TOKEN, or BITBUCKET_USERNAME and BITBUCKET_APP_PASSWORD');
     }
 
-    // Create cache directory
     try {
       await fs.mkdir(CACHE_DIR, { recursive: true });
     } catch (error) {
-      // Directory might already exist
     }
   }
 
   async makeRequest(url, useCache = true) {
     const cacheFile = path.join(CACHE_DIR, Buffer.from(url).toString('base64').replace(/[/+=]/g, '_'));
-    
+
     // Check cache first
     if (useCache) {
       try {
@@ -73,7 +92,7 @@ class BitbucketScanner {
     console.log(`Fetching: ${url}`);
     const response = await fetch(url, {
       headers: {
-        'Authorization': `Basic ${this.auth}`,
+        'Authorization': this.authHeader,
         'Accept': 'application/json'
       }
     });
@@ -83,7 +102,7 @@ class BitbucketScanner {
     }
 
     const data = await response.json();
-    
+
     // Cache the response
     if (useCache) {
       await fs.writeFile(cacheFile, JSON.stringify(data, null, 2));
@@ -99,7 +118,7 @@ class BitbucketScanner {
     while (nextUrl) {
       const data = await this.makeRequest(nextUrl);
       repositories.push(...data.values);
-      
+
       nextUrl = data.next || null;
     }
 
@@ -126,7 +145,7 @@ class BitbucketScanner {
     while (nextUrl) {
       const data = await this.makeRequest(nextUrl);
       steps.push(...data.values);
-      
+
       nextUrl = data.next || null;
     }
 
@@ -135,10 +154,9 @@ class BitbucketScanner {
 
   async getLogsForStep(workspace, repoSlug, pipelineUuid, stepUuid, logUuid, useCache = true) {
     const url = `${this.baseUrl}/repositories/${workspace}/${repoSlug}/pipelines/${pipelineUuid}/steps/${stepUuid}/logs/${logUuid}`;
-    const crypto = await import('crypto');
     const urlHash = crypto.createHash('sha256').update(url).digest('hex');
     const cacheFile = path.join(CACHE_DIR, `logs_${urlHash}`);
-    
+
     // Check cache first
     if (useCache) {
       try {
@@ -149,12 +167,12 @@ class BitbucketScanner {
         // Cache miss, continue to API call
       }
     }
-    
+
     try {
       console.log(`Fetching logs for: ${workspace}/${repoSlug}/pipelines/${pipelineUuid}/steps/${stepUuid}`);
       const response = await fetch(url, {
         headers: {
-          'Authorization': `Basic ${this.auth}`
+          'Authorization': this.authHeader
         }
       });
 
@@ -164,12 +182,12 @@ class BitbucketScanner {
       }
 
       const logContent = await response.text();
-      
+
       // Cache the logs
       if (useCache) {
         await fs.writeFile(cacheFile, logContent);
       }
-      
+
       return logContent;
     } catch (error) {
       console.log(`Error fetching logs: ${error.message}`);
@@ -184,8 +202,8 @@ class BitbucketScanner {
     const completed = completedOn ? new Date(completedOn) : new Date();
 
     // Check if pipeline was created or completed within the time range
-    return (created >= start && created <= end) || 
-           (completed >= start && completed <= end);
+    return (created >= start && created <= end) ||
+      (completed >= start && completed <= end);
   }
 
   findVulnerablePackages(logContent) {
@@ -202,7 +220,7 @@ class BitbucketScanner {
 
   async scanRepository(repo) {
     console.log(`\nScanning repository: ${repo.full_name}`);
-    
+
     try {
       const startTime = new Date(START_TIME);
       const endTime = new Date(END_TIME);
@@ -217,54 +235,54 @@ class BitbucketScanner {
       for await (const pipeline of this.getPipelinesForRepo(BITBUCKET_WORKSPACE, repo.slug)) {
         totalPipelines++;
         const pipelineDate = new Date(pipeline.created_on);
-        
+
         // If pipeline is older than our start time, stop processing
         // (since pipelines are sorted by -created_on, newer ones come first)
         if (pipelineDate < startTime) {
           console.log(`  Stopping at pipeline ${pipeline.build_number} (${pipelineDate.toISOString()}) - older than start time`);
           break;
         }
-        
+
         // Check if pipeline is within our time range
         if (this.isInTimeRange(pipeline.created_on, pipeline.completed_on)) {
           relevantPipelines++;
           console.log(`  Checking pipeline ${pipeline.build_number} (${pipeline.uuid})`);
-          
+
           try {
             const steps = await this.getStepsForPipeline(BITBUCKET_WORKSPACE, repo.slug, pipeline.uuid);
-            
+
             for (const step of steps) {
-              
-                const logUrl = `https://bitbucket.org/${BITBUCKET_WORKSPACE}/${repo.slug}/pipelines/results/${pipeline.build_number}/steps/${step.uuid}`;
-                const logUuid = logUrl.split('/').pop();
-                
-                const logContent = await this.getLogsForStep(
-                  BITBUCKET_WORKSPACE, 
-                  repo.slug, 
-                  pipeline.uuid, 
-                  step.uuid, 
-                  logUuid
-                );
 
-                if (logContent) {
-                  logs.push(logUrl);
+              const logUrl = `https://bitbucket.org/${BITBUCKET_WORKSPACE}/${repo.slug}/pipelines/results/${pipeline.build_number}/steps/${step.uuid}`;
+              const logUuid = logUrl.split('/').pop();
 
-                  const vulnerablePackages = this.findVulnerablePackages(logContent);
-                  
-                  if (vulnerablePackages.length > 0) {
-                    hasVulnerabilities = true;
-                    vulnerabilityDetails.push({
-                      pipelineUuid: pipeline.uuid,
-                      buildNumber: pipeline.build_number,
-                      stepUuid: step.uuid,
-                      vulnerablePackages,
-                      logUrl: logUrl,
-                      createdOn: pipeline.created_on,
-                      completedOn: pipeline.completed_on
-                    });
-                  }
+              const logContent = await this.getLogsForStep(
+                BITBUCKET_WORKSPACE,
+                repo.slug,
+                pipeline.uuid,
+                step.uuid,
+                logUuid
+              );
+
+              if (logContent) {
+                logs.push(logUrl);
+
+                const vulnerablePackages = this.findVulnerablePackages(logContent);
+
+                if (vulnerablePackages.length > 0) {
+                  hasVulnerabilities = true;
+                  vulnerabilityDetails.push({
+                    pipelineUuid: pipeline.uuid,
+                    buildNumber: pipeline.build_number,
+                    stepUuid: step.uuid,
+                    vulnerablePackages,
+                    logUrl: logUrl,
+                    createdOn: pipeline.created_on,
+                    completedOn: pipeline.completed_on
+                  });
                 }
-              
+              }
+
             }
           } catch (error) {
             console.log(`    Error processing pipeline ${pipeline.build_number}: ${error.message}`);
@@ -310,46 +328,46 @@ class BitbucketScanner {
 
     try {
       const repositories = await this.getAllRepositories();
-      
+
       for (const repo of repositories) {
         const result = await this.scanRepository(repo);
         //if (result.totalPipelines > 0) {
-          this.results.push(result);
+        this.results.push(result);
         //}
       }
 
-      this.generateReport();
-      
+      await this.generateReport();
+
     } catch (error) {
       console.error('Scan failed:', error.message);
       process.exit(1);
     }
   }
 
-  generateReport() {
+  async generateReport() {
     console.log('\n' + '='.repeat(80));
     console.log('VULNERABILITY SCAN REPORT');
     console.log('='.repeat(80));
-    
+
     const vulnerableRepos = this.results.filter(r => r.hasVulnerabilities);
     const totalRepos = this.results.length;
     const totalLogs = this.results.reduce((acc, r) => acc + r.logs.length, 0);
-    
+
     console.log(`\nSummary:`);
     console.log(`- Total repositories scanned: ${totalRepos}`);
     console.log(`- Repositories with vulnerabilities: ${vulnerableRepos.length}`);
     console.log(`- Total logs: ${totalLogs}`);
     console.log(`- Time range: ${START_TIME} to ${END_TIME}`);
-    
+
     if (vulnerableRepos.length > 0) {
       console.log(`\nVulnerable Repositories:`);
       console.log('-'.repeat(80));
-      
+
       vulnerableRepos.forEach(repo => {
         console.log(`\nRepository: ${repo.repository}`);
         console.log(`URL: ${repo.repositoryUrl}`);
         console.log(`Pipelines in time range: ${repo.totalPipelines}`);
-        
+
         repo.vulnerabilityDetails.forEach(detail => {
           console.log(`\n  Pipeline #${detail.buildNumber} (${detail.pipelineUuid})`);
           console.log(`  Created: ${detail.createdOn}`);
@@ -375,7 +393,7 @@ class BitbucketScanner {
     };
 
     const reportFile = path.join(__dirname, `vulnerability-report-${Date.now()}.json`);
-    fs.writeFile(reportFile, JSON.stringify(reportData, null, 2));
+    await fs.writeFile(reportFile, JSON.stringify(reportData, null, 2));
     console.log(`\nDetailed report saved to: ${reportFile}`);
   }
 }
@@ -383,7 +401,7 @@ class BitbucketScanner {
 // Main execution
 async function main() {
   const scanner = new BitbucketScanner();
-  
+
   try {
     await scanner.init();
     await scanner.scan();
